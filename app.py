@@ -1,5 +1,7 @@
 """CBT Maker - Flask server. Run:  python app.py"""
+import datetime
 import os
+import uuid
 
 from flask import Flask, jsonify, request, send_from_directory
 
@@ -7,8 +9,28 @@ from cbt.answer_parsers import parse_answers
 from cbt.extract import extract_pdf, ocr_status
 from cbt.question_parsers import parse_questions
 
+try:  # boto3 is optional: app still runs locally without AWS
+    import boto3
+except ImportError:
+    boto3 = None
+
 app = Flask(__name__, static_folder="static", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
+
+# AWS S3 archive of uploaded PDFs (enabled only when UPLOAD_BUCKET env var is set, e.g. by Terraform/ECS)
+UPLOAD_BUCKET = os.environ.get("UPLOAD_BUCKET")
+_s3 = boto3.client("s3") if (boto3 and UPLOAD_BUCKET) else None
+
+
+def _archive_to_s3(data, kind):
+    """Best-effort copy of the uploaded PDF to S3. Never breaks the request."""
+    if not _s3:
+        return
+    try:
+        key = f"uploads/{datetime.date.today():%Y/%m/%d}/{kind}-{uuid.uuid4().hex}.pdf"
+        _s3.put_object(Bucket=UPLOAD_BUCKET, Key=key, Body=data, ServerSideEncryption="AES256")
+    except Exception as e:
+        app.logger.warning("S3 archive failed: %s", e)
 
 
 def _qresponse(text, parser, extra=None, alt=None):
@@ -39,7 +61,9 @@ def _extract_from_request():
     f = request.files.get("file")
     if not f:
         raise ValueError("No file uploaded.")
-    ex = extract_pdf(f.read(), force_ocr=request.form.get("force_ocr") == "1",
+    data = f.read()
+    _archive_to_s3(data, request.path.rsplit("/", 1)[-1])
+    ex = extract_pdf(data, force_ocr=request.form.get("force_ocr") == "1",
                      ocr_lang=request.form.get("lang") or "hin+eng")
     return ("\f".join(ex.pages), "\f".join(ex.pages_alt)), {"ocrPages": ex.ocr_pages, "pageCount": len(ex.pages),
                                   "extractWarnings": ex.warnings, "ocrLang": ex.ocr_lang}
@@ -52,7 +76,7 @@ def index():
 
 @app.get("/api/health")
 def health():
-    return jsonify({"ok": True, "ocr": ocr_status()})
+    return jsonify({"ok": True, "ocr": ocr_status(), "s3_archive": bool(_s3)})
 
 
 @app.post("/api/parse/questions")

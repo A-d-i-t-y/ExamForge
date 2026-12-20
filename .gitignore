@@ -1,0 +1,13 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Secrets / env
+.env
+
+# Terraform (state + provider binaries push nahi karne)
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*

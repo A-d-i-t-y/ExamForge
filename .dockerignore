@@ -1,0 +1,14 @@
+.venv
+venv
+.git
+.github
+__pycache__
+*.pyc
+.pytest_cache
+terraform
+*.tfstate*
+.terraform
+deploy.bat
+destroy.bat
+run.bat
+run.sh
